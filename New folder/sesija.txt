@@ -1,1 +1,9 @@
 grok --resume 01a2a849-881b-7323-83d6-ae5fef44c37c
+
+
+
+
+
+
+home-sesija
+grok --resume 01a2a95a-31c3-7fc1-bd99-0de71bd60048
