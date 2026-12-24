@@ -2,11 +2,22 @@ mod crypto;
 mod db;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::NaiveDate;
 
 use crate::crypto::FileKey;
 use crate::db::{Book, Direction, NewEntry, format_den, format_number};
+
+const NAVY: egui::Color32 = egui::Color32::from_rgb(20, 52, 92);
+const BLUE: egui::Color32 = egui::Color32::from_rgb(32, 92, 152);
+const GOLD: egui::Color32 = egui::Color32::from_rgb(226, 172, 52);
+const PAGE: egui::Color32 = egui::Color32::from_rgb(243, 246, 250);
+const CARD: egui::Color32 = egui::Color32::WHITE;
+const LINE: egui::Color32 = egui::Color32::from_rgb(204, 214, 227);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(30, 38, 48);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(90, 106, 126);
+const TINT: egui::Color32 = egui::Color32::from_rgb(232, 239, 248);
 
 fn main() -> eframe::Result {
     let native_options = eframe::NativeOptions {
@@ -14,16 +25,91 @@ fn main() -> eframe::Result {
             .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([860.0, 520.0])
             .with_title("Благајна"),
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(
         "Благајна",
         native_options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::light());
+            install_font(&cc.egui_ctx);
+            cc.egui_ctx.set_visuals(theme());
+            cc.egui_ctx.all_styles_mut(|style| {
+                style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+                style.spacing.button_padding = egui::vec2(12.0, 6.0);
+                style.text_styles.insert(
+                    egui::TextStyle::Body,
+                    egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                );
+                style.text_styles.insert(
+                    egui::TextStyle::Button,
+                    egui::FontId::new(15.0, egui::FontFamily::Proportional),
+                );
+                style.text_styles.insert(
+                    egui::TextStyle::Heading,
+                    egui::FontId::new(22.0, egui::FontFamily::Proportional),
+                );
+            });
             Ok(Box::new(BlagajnaApp::default()))
         }),
     )
+}
+
+fn theme() -> egui::Visuals {
+    let mut visuals = egui::Visuals::light();
+    visuals.panel_fill = PAGE;
+    visuals.window_fill = CARD;
+    visuals.extreme_bg_color = CARD;
+    visuals.faint_bg_color = TINT;
+    visuals.override_text_color = Some(TEXT);
+    visuals.error_fg_color = egui::Color32::from_rgb(176, 24, 32);
+    visuals.selection.bg_fill = BLUE;
+    visuals.selection.stroke = egui::Stroke::new(1.0, BLUE);
+    visuals.hyperlink_color = BLUE;
+    visuals.widgets.noninteractive.fg_stroke.color = TEXT;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
+    visuals.widgets.inactive.bg_fill = CARD;
+    visuals.widgets.inactive.weak_bg_fill = CARD;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, LINE);
+    visuals.widgets.hovered.bg_fill = TINT;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, BLUE);
+    visuals.widgets.active.bg_fill = BLUE;
+    visuals.widgets.active.fg_stroke.color = egui::Color32::WHITE;
+    visuals.widgets.open.bg_fill = CARD;
+    visuals
+}
+
+fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE).strong())
+            .fill(BLUE)
+            .corner_radius(6.0),
+    )
+}
+
+fn quiet_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).color(NAVY))
+            .fill(CARD)
+            .stroke(egui::Stroke::new(1.0, LINE))
+            .corner_radius(6.0),
+    )
+}
+
+fn install_font(ctx: &egui::Context) {
+    let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("segoe".to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.insert(0, "segoe".to_owned());
+        }
+    }
+    ctx.set_fonts(fonts);
 }
 
 struct BlagajnaApp {
@@ -94,6 +180,7 @@ struct Draft {
     party_id: Option<i64>,
     new_party: String,
     konto_id: Option<i64>,
+    konto_query: String,
     new_konto_code: String,
     new_konto_name: String,
     note: String,
@@ -111,6 +198,7 @@ impl Draft {
             party_id: None,
             new_party: String::new(),
             konto_id: None,
+            konto_query: String::new(),
             new_konto_code: String::new(),
             new_konto_name: String::new(),
             note: String::new(),
@@ -130,6 +218,10 @@ struct KasaDraft {
 }
 
 impl eframe::App for BlagajnaApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        PAGE.to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let next = match &mut self.screen {
             Screen::Start(state) => start_ui(ui, state),
@@ -146,8 +238,10 @@ fn start_ui(ui: &mut egui::Ui, state: &mut StartState) -> Option<Screen> {
     egui::CentralPanel::default().show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(48.0);
-            ui.heading("Благајна");
-            ui.label("Нова датотека, заштитена со лозинка.");
+            ui.label(egui::RichText::new("Благајна").size(22.0).strong().color(NAVY));
+            ui.label(
+                egui::RichText::new("Нова датотека, заштитена со лозинка.").color(MUTED),
+            );
             ui.add_space(16.0);
         });
         ui.allocate_ui_with_layout(
@@ -157,14 +251,14 @@ fn start_ui(ui: &mut egui::Ui, state: &mut StartState) -> Option<Screen> {
                 ui.set_min_width(420.0);
                 match state.mode {
                     StartMode::Choose => {
-                        if ui.button("Нова датотека").clicked()
+                        if primary_button(ui, "Нова датотека").clicked()
                             && let Some(path) = pick_save()
                         {
                             state.path = Some(ensure_db(path));
                             state.mode = StartMode::Create;
                             state.error.clear();
                         }
-                        if ui.button("Отвори датотека").clicked()
+                        if quiet_button(ui, "Отвори датотека").clicked()
                             && let Some(path) = pick_open()
                         {
                             state.path = Some(path);
@@ -175,7 +269,7 @@ fn start_ui(ui: &mut egui::Ui, state: &mut StartState) -> Option<Screen> {
                     StartMode::Create | StartMode::Open => {
                         let creating = matches!(state.mode, StartMode::Create);
                         if let Some(path) = &state.path {
-                            ui.label(path.display().to_string());
+                            ui.label(egui::RichText::new(path.display().to_string()).color(MUTED));
                         }
                         ui.label("Лозинка");
                         ui.add(
@@ -191,12 +285,12 @@ fn start_ui(ui: &mut egui::Ui, state: &mut StartState) -> Option<Screen> {
                                     .desired_width(280.0),
                             );
                         }
-                        ui.label("Отворањето трае момент.");
+                        ui.label(egui::RichText::new("Отворањето трае момент.").color(MUTED));
                         let label = if creating { "Креирај" } else { "Отвори" };
-                        if ui.button(label).clicked() {
+                        if primary_button(ui, label).clicked() {
                             opened = unlock(state);
                         }
-                        if ui.button("Назад").clicked() {
+                        if quiet_button(ui, "Назад").clicked() {
                             *state = StartState::default();
                         }
                     }
@@ -247,25 +341,49 @@ fn unlock(state: &mut StartState) -> Option<Screen> {
 
 fn book_ui(ui: &mut egui::Ui, session: &mut Session) -> Option<Screen> {
     let mut lock = false;
-    egui::Panel::top("bar").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(session.path.display().to_string());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Заклучи").clicked() {
-                    lock = true;
-                }
-                if !session.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &session.error);
-                } else if !session.status.is_empty() {
-                    ui.weak(&session.status);
-                }
+    egui::Panel::top("bar")
+        .frame(
+            egui::Frame::new()
+                .fill(NAVY)
+                .inner_margin(egui::Margin::symmetric(12, 10)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Благајна").strong().color(egui::Color32::WHITE));
+                ui.label(
+                    egui::RichText::new(session.path.display().to_string())
+                        .color(egui::Color32::from_rgb(210, 224, 240)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, "Заклучи").clicked() {
+                        lock = true;
+                    }
+                    if !session.error.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&session.error)
+                                .color(egui::Color32::from_rgb(255, 196, 196)),
+                        );
+                    } else if !session.status.is_empty() {
+                        ui.label(egui::RichText::new(&session.status).color(GOLD));
+                    }
+                });
             });
         });
-    });
+    egui::Panel::top("gold")
+        .exact_size(3.0)
+        .frame(egui::Frame::NONE.fill(GOLD))
+        .show(ui, |_| {});
 
     egui::Panel::left("kasas")
         .exact_size(280.0)
         .resizable(false)
+        .frame(
+            egui::Frame::new()
+                .fill(CARD)
+                .stroke(egui::Stroke::new(1.0, LINE))
+                .inner_margin(12)
+                .outer_margin(8),
+        )
         .show(ui, |ui| kasa_panel(ui, session));
 
     egui::CentralPanel::default().show(ui, |ui| entry_panel(ui, session));
@@ -281,9 +399,41 @@ fn book_ui(ui: &mut egui::Ui, session: &mut Session) -> Option<Screen> {
     }
 }
 
+fn kasa_row(ui: &mut egui::Ui, name: &str, detail: &str, selected: bool) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 46.0), egui::Sense::click());
+    let fill = if selected {
+        TINT
+    } else if response.hovered() {
+        egui::Color32::from_rgb(246, 249, 253)
+    } else {
+        CARD
+    };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    if selected {
+        let bar = egui::Rect::from_min_size(rect.left_top(), egui::vec2(4.0, rect.height()));
+        ui.painter().rect_filled(bar, 0.0, GOLD);
+    }
+    ui.painter().text(
+        rect.left_top() + egui::vec2(12.0, 6.0),
+        egui::Align2::LEFT_TOP,
+        name,
+        egui::FontId::new(15.0, egui::FontFamily::Proportional),
+        NAVY,
+    );
+    ui.painter().text(
+        rect.left_top() + egui::vec2(12.0, 26.0),
+        egui::Align2::LEFT_TOP,
+        detail,
+        egui::FontId::new(12.0, egui::FontFamily::Proportional),
+        MUTED,
+    );
+    response
+}
+
 fn kasa_panel(ui: &mut egui::Ui, session: &mut Session) {
-    ui.heading("Каси");
-    if ui.button("Нова каса").clicked() {
+    ui.label(egui::RichText::new("Каси").size(22.0).strong().color(NAVY));
+    if primary_button(ui, "Нова каса").clicked() {
         session.kasa_draft = Some(KasaDraft {
             name: String::new(),
             account_id: session.accounts.first().map(|account| account.id),
@@ -298,11 +448,7 @@ fn kasa_panel(ui: &mut egui::Ui, session: &mut Session) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         for kasa in &session.kasas {
             let selected = session.selected_kasa == Some(kasa.id);
-            let response = ui.selectable_label(selected, &kasa.name);
-            if response.clicked() {
-                select = Some(kasa.id);
-            }
-            ui.weak(format!(
+            let detail = format!(
                 "{} · {} ден.",
                 if kasa.account_number.is_empty() {
                     kasa.account_name.as_str()
@@ -310,8 +456,11 @@ fn kasa_panel(ui: &mut egui::Ui, session: &mut Session) {
                     kasa.account_number.as_str()
                 },
                 format_den(kasa.balance)
-            ));
-            ui.add_space(6.0);
+            );
+            if kasa_row(ui, &kasa.name, &detail, selected).clicked() {
+                select = Some(kasa.id);
+            }
+            ui.add_space(4.0);
         }
     });
     if let Some(id) = select {
@@ -323,14 +472,22 @@ fn kasa_panel(ui: &mut egui::Ui, session: &mut Session) {
         .iter()
         .find(|kasa| Some(kasa.id) == session.selected_kasa)
     {
-        ui.label(format!("Салдо: {} ден.", format_den(kasa.balance)));
+        ui.label(
+            egui::RichText::new(format!("Салдо: {} ден.", format_den(kasa.balance)))
+                .strong()
+                .color(NAVY),
+        );
         for balance in &session.balances {
-            ui.small(format!(
-                "{} {} · {}",
-                balance.code,
-                balance.name,
-                format_den(balance.balance)
-            ));
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} {} · {}",
+                    balance.code,
+                    balance.name,
+                    format_den(balance.balance)
+                ))
+                .size(12.0)
+                .color(MUTED),
+            );
         }
     }
 }
@@ -385,7 +542,7 @@ fn kasa_window(ctx: &egui::Context, session: &mut Session) {
             if !draft.error.is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, &draft.error);
             }
-            if ui.button("Сними").clicked() {
+            if primary_button(ui, "Сними").clicked() {
                 saved = Some(());
             }
         });
@@ -404,8 +561,11 @@ fn entry_panel(ui: &mut egui::Ui, session: &mut Session) {
         return;
     };
     ui.horizontal(|ui| {
-        ui.radio_value(&mut session.draft.direction, Direction::In, "Влез");
-        ui.radio_value(&mut session.draft.direction, Direction::Out, "Излез");
+        ui.radio_value(&mut session.draft.direction, Direction::In, Direction::In.label());
+        ui.radio_value(&mut session.draft.direction, Direction::Out, Direction::Out.label());
+        if let Some(number) = shown_number(session, kasa_id) {
+            ui.label(egui::RichText::new(number).strong().color(BLUE));
+        }
         if session.draft.editing_id.is_some() {
             ui.strong("Измена");
         }
@@ -463,10 +623,10 @@ fn entry_panel(ui: &mut egui::Ui, session: &mut Session) {
         } else {
             "Внеси"
         };
-        if ui.button(label).clicked() {
+        if primary_button(ui, label).clicked() {
             session.save_entry(kasa_id);
         }
-        if session.draft.editing_id.is_some() && ui.button("Нов запис").clicked() {
+        if session.draft.editing_id.is_some() && quiet_button(ui, "Нов запис").clicked() {
             let date = session.draft.date.clone();
             session.draft = Draft::fresh();
             session.draft.date = date;
@@ -477,7 +637,7 @@ fn entry_panel(ui: &mut egui::Ui, session: &mut Session) {
             } else {
                 "Избриши"
             };
-            if ui.button(delete_label).clicked() {
+            if quiet_button(ui, delete_label).clicked() {
                 if session.draft.confirm_delete {
                     session.delete_selected();
                 } else {
@@ -514,25 +674,74 @@ fn party_combo(ui: &mut egui::Ui, session: &mut Session) {
         });
 }
 
+fn konto_class_for(direction: Direction) -> &'static str {
+    match direction {
+        Direction::In => "7",
+        Direction::Out => "4",
+    }
+}
+
 fn konto_combo(ui: &mut egui::Ui, session: &mut Session) {
-    let kontos: Vec<(i64, String)> = session
+    let class = konto_class_for(session.draft.direction).to_string();
+    if session.kontos.iter().any(|konto| {
+        Some(konto.id) == session.draft.konto_id && konto.class != class
+    }) {
+        session.draft.konto_id = None;
+    }
+    ui.add(
+        egui::TextEdit::singleline(&mut session.draft.konto_query)
+            .desired_width(320.0)
+            .hint_text("шифра или дел од називот"),
+    );
+    let query = session.draft.konto_query.trim().to_string();
+    let selected = session
         .kontos
         .iter()
+        .find(|konto| Some(konto.id) == session.draft.konto_id)
+        .map(|konto| format!("{} {}", konto.code, konto.name));
+    if let Some(selected) = selected {
+        ui.label(selected);
+    }
+    if query.is_empty() {
+        return;
+    }
+    let matches: Vec<(i64, String)> = session
+        .kontos
+        .iter()
+        .filter(|konto| konto.class == class)
+        .filter(|konto| konto.code.contains(&query) || konto.name.contains(&query))
+        .take(30)
         .map(|konto| (konto.id, format!("{} {}", konto.code, konto.name)))
         .collect();
-    let selected = kontos
-        .iter()
-        .find(|konto| Some(konto.0) == session.draft.konto_id)
-        .map(|konto| konto.1.clone())
-        .unwrap_or_else(|| "—".into());
-    egui::ComboBox::from_id_salt("konto")
-        .selected_text(selected)
-        .width(320.0)
-        .show_ui(ui, |ui| {
-            for (id, label) in &kontos {
-                ui.selectable_value(&mut session.draft.konto_id, Some(*id), label);
+    if matches.is_empty() {
+        ui.label("Нема такво конто во списокот.");
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("konto-matches")
+        .max_height(160.0)
+        .show(ui, |ui| {
+            for (id, label) in matches {
+                if ui.selectable_label(session.draft.konto_id == Some(id), label).clicked() {
+                    session.draft.konto_id = Some(id);
+                }
             }
         });
+}
+
+fn shown_number(session: &Session, kasa_id: i64) -> Option<String> {
+    if let Some(id) = session.draft.editing_id {
+        return session
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| format_number(entry.direction, entry.number));
+    }
+    session
+        .book
+        .next_number(kasa_id, session.draft.direction, &session.draft.date)
+        .ok()
+        .map(|number| format_number(session.draft.direction, number))
 }
 
 fn journal(ui: &mut egui::Ui, session: &mut Session) {
@@ -545,7 +754,7 @@ fn journal(ui: &mut egui::Ui, session: &mut Session) {
             .show(ui, |ui| {
                 for title in ["Датум", "Број", "Насока", "Лице", "Конто", "Износ", "Салдо", "Забелешка"]
                 {
-                    ui.strong(title);
+                    ui.label(egui::RichText::new(title).strong().color(NAVY));
                 }
                 ui.end_row();
                 let mut running = 0i64;
@@ -563,7 +772,11 @@ fn journal(ui: &mut egui::Ui, session: &mut Session) {
                     {
                         pick = Some(entry.id);
                     }
-                    ui.label(format_number(entry.direction, entry.number));
+                    ui.label(
+                        egui::RichText::new(format_number(entry.direction, entry.number))
+                            .strong()
+                            .color(BLUE),
+                    );
                     ui.label(entry.direction.label());
                     ui.label(&entry.party_name);
                     ui.label(format!("{} {}", entry.konto_code, entry.konto_name));
@@ -598,6 +811,7 @@ impl Session {
             error: String::new(),
         };
         session.reload()?;
+        session.persist();
         Ok(session)
     }
 
@@ -770,6 +984,13 @@ impl Session {
             self.draft.error = "Одбери или внеси конто.".into();
             return;
         };
+        let expected = konto_class_for(self.draft.direction);
+        if self.kontos.iter().any(|konto| {
+            konto.id == konto_id && !konto.class.is_empty() && konto.class != expected
+        }) {
+            self.draft.error = "Контото не одговара на каса-прими или каса-исплати.".into();
+            return;
+        }
         let new = NewEntry {
             kasa_id,
             direction: self.draft.direction,
@@ -779,16 +1000,29 @@ impl Session {
             amount,
             note: self.draft.note.trim().to_string(),
         };
-        let result = if let Some(id) = self.draft.editing_id {
-            self.book.update_entry(id, &new)
+        let saved_number = if let Some(id) = self.draft.editing_id {
+            let number = self
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.number)
+                .unwrap_or(0);
+            if let Err(error) = self.book.update_entry(id, &new) {
+                self.draft.error = error;
+                return;
+            }
+            number
         } else {
-            self.book.insert_entry(&new).map(|_| ())
+            match self.book.insert_entry(&new) {
+                Ok(number) => number,
+                Err(error) => {
+                    self.draft.error = error;
+                    return;
+                }
+            }
         };
-        if let Err(error) = result {
-            self.draft.error = error;
-            return;
-        }
         let direction = self.draft.direction;
+        let saved = format_number(direction, saved_number);
         self.draft = Draft::fresh();
         self.draft.direction = direction;
         if let Err(error) = self.reload() {
@@ -796,23 +1030,34 @@ impl Session {
             return;
         }
         self.persist();
+        if self.error.is_empty() {
+            self.status = format!("Зачувано {saved}");
+        }
     }
 
     fn load_entry(&mut self, id: i64) {
         let Some(entry) = self.entries.iter().find(|entry| entry.id == id) else {
             return;
         };
+        let editing_id = entry.id;
+        let direction = entry.direction;
+        let date = entry.date.clone();
+        let amount = entry.amount.to_string();
+        let party_id = entry.party_id;
+        let konto_id = entry.konto_id;
+        let note = entry.note.clone();
         self.draft = Draft {
-            editing_id: Some(entry.id),
-            direction: entry.direction,
-            date: entry.date.clone(),
-            amount: entry.amount.to_string(),
-            party_id: Some(entry.party_id),
+            editing_id: Some(editing_id),
+            direction,
+            date,
+            amount,
+            party_id: Some(party_id),
             new_party: String::new(),
-            konto_id: Some(entry.konto_id),
+            konto_id: Some(konto_id),
+            konto_query: String::new(),
             new_konto_code: String::new(),
             new_konto_name: String::new(),
-            note: entry.note.clone(),
+            note,
             confirm_delete: false,
             error: String::new(),
         };

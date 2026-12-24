@@ -29,7 +29,8 @@ CREATE TABLE party (
 CREATE TABLE konto (
     id INTEGER PRIMARY KEY,
     code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    class TEXT NOT NULL
 );
 
 CREATE TABLE entry (
@@ -49,15 +50,7 @@ CREATE UNIQUE INDEX entry_number
 CREATE INDEX entry_kasa_date ON entry (kasa_id, date);
 ";
 
-const DEFAULT_KONTOS: &[(&str, &str)] = &[
-    ("420120", "Патување во земја, патни расходи"),
-    ("421440", "Транспорт на луѓе"),
-    ("423410", "Прехранбени продукти и пијалаци"),
-    ("423720", "Материјал за разни поправки"),
-    ("423910", "Друг материјал за специјална намена"),
-    ("423990", "Други материјали"),
-    ("426990", "Други оперативни расходи"),
-];
+const KONTA_SEED: &str = include_str!("../data/konta_seed.csv");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -75,8 +68,8 @@ impl Direction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Direction::In => "Влез",
-            Direction::Out => "Излез",
+            Direction::In => "каса-прими",
+            Direction::Out => "каса-исплати",
         }
     }
 
@@ -120,6 +113,7 @@ pub struct Konto {
     pub id: i64,
     pub code: String,
     pub name: String,
+    pub class: String,
 }
 
 pub struct KontoBalance {
@@ -160,23 +154,46 @@ fn err(error: impl ToString) -> String {
     error.to_string()
 }
 
+fn official_kontos() -> Vec<(&'static str, &'static str, &'static str)> {
+    KONTA_SEED
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            if line.is_empty() {
+                return None;
+            }
+            let mut parts = line.splitn(4, ';');
+            let code = parts.next()?.trim();
+            let _short = parts.next()?;
+            let name = parts.next()?.trim();
+            let class = parts.next()?.trim();
+            if class != "4" && class != "7" {
+                return None;
+            }
+            Some((code, name, class))
+        })
+        .collect()
+}
+
+fn official_konto(code: &str) -> Option<(&'static str, &'static str)> {
+    official_kontos()
+        .into_iter()
+        .find(|(row, _, _)| *row == code)
+        .map(|(_, name, class)| (name, class))
+}
+
 impl Book {
     pub fn empty() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;
         conn.execute(
-            "INSERT INTO meta (key, value) VALUES ('schema', '1')",
+            "INSERT INTO meta (key, value) VALUES ('schema', '2')",
             [],
         )
         .map_err(err)?;
-        for (code, name) in DEFAULT_KONTOS {
-            conn.execute(
-                "INSERT INTO konto (code, name) VALUES (?1, ?2)",
-                params![code, name],
-            )
-            .map_err(err)?;
-        }
-        Ok(Self { conn })
+        let book = Self { conn };
+        book.ensure_official_kontos()?;
+        Ok(book)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
@@ -192,10 +209,18 @@ impl Book {
                 |row| row.get(0),
             )
             .map_err(|_| "Датотеката не е благајна.".to_string())?;
-        if version != "1" {
+        if version == "1" {
+            conn.execute(
+                "ALTER TABLE konto ADD COLUMN class TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(err)?;
+        } else if version != "2" {
             return Err(format!("Неподдржана верзија на датотеката: {version}."));
         }
-        Ok(Self { conn })
+        let book = Self { conn };
+        book.ensure_official_kontos()?;
+        Ok(book)
     }
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, String> {
@@ -308,7 +333,7 @@ impl Book {
     pub fn kontos(&self) -> Result<Vec<Konto>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, code, name FROM konto ORDER BY code")
+            .prepare("SELECT id, code, name, class FROM konto ORDER BY code")
             .map_err(err)?;
         let rows = stmt
             .query_map([], |row| {
@@ -316,6 +341,7 @@ impl Book {
                     id: row.get(0)?,
                     code: row.get(1)?,
                     name: row.get(2)?,
+                    class: row.get(3)?,
                 })
             })
             .map_err(err)?;
@@ -332,13 +358,52 @@ impl Book {
     }
 
     pub fn insert_konto(&self, code: &str, name: &str) -> Result<i64, String> {
+        let (name, class) = match official_konto(code) {
+            Some((official, class)) => (official.to_string(), class.to_string()),
+            None => {
+                let class = if code.starts_with('4') {
+                    "4"
+                } else if code.starts_with('7') {
+                    "7"
+                } else {
+                    ""
+                };
+                (name.to_string(), class.to_string())
+            }
+        };
         self.conn
             .execute(
-                "INSERT INTO konto (code, name) VALUES (?1, ?2)",
-                params![code, name],
+                "INSERT INTO konto (code, name, class) VALUES (?1, ?2, ?3)",
+                params![code, name, class],
             )
             .map_err(err)?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    fn ensure_official_kontos(&self) -> Result<(), String> {
+        self.conn.execute_batch("BEGIN").map_err(err)?;
+        for (code, name, class) in official_kontos() {
+            let updated = self
+                .conn
+                .execute(
+                    "UPDATE konto SET name = ?1, class = ?2 WHERE code = ?3",
+                    params![name, class, code],
+                )
+                .map_err(err)?;
+            if updated == 0 {
+                self.conn
+                    .execute(
+                        "INSERT INTO konto (code, name, class) VALUES (?1, ?2, ?3)",
+                        params![code, name, class],
+                    )
+                    .map_err(err)?;
+            }
+        }
+        self.conn
+            .execute("UPDATE meta SET value = '2' WHERE key = 'schema'", [])
+            .map_err(err)?;
+        self.conn.execute_batch("COMMIT").map_err(err)?;
+        Ok(())
     }
 
     pub fn entries(&self, kasa_id: i64) -> Result<Vec<Entry>, String> {
@@ -400,6 +465,19 @@ impl Book {
         rows.collect::<Result<Vec<_>, _>>().map_err(err)
     }
 
+    pub fn next_number(&self, kasa_id: i64, direction: Direction, date: &str) -> Result<i64, String> {
+        let year = date.get(..4).unwrap_or("");
+        self.conn
+            .query_row(
+                "SELECT COALESCE(MAX(number), 0) + 1
+                 FROM entry
+                 WHERE kasa_id = ?1 AND direction = ?2 AND substr(date, 1, 4) = ?3",
+                params![kasa_id, direction.as_str(), year],
+                |row| row.get(0),
+            )
+            .map_err(err)
+    }
+
     pub fn insert_entry(&self, new: &NewEntry) -> Result<i64, String> {
         let tx = self.conn.unchecked_transaction().map_err(err)?;
         let year = new.date.get(..4).unwrap_or("");
@@ -428,9 +506,8 @@ impl Book {
             ],
         )
         .map_err(err)?;
-        let id = tx.last_insert_rowid();
         tx.commit().map_err(err)?;
-        Ok(id)
+        Ok(number)
     }
 
     pub fn update_entry(&self, id: i64, new: &NewEntry) -> Result<(), String> {
@@ -542,6 +619,40 @@ mod tests {
         assert_eq!(entries.len(), 40);
         assert_eq!(entries[0].number, 1);
         assert_eq!(entries[1].number, 1);
+        assert_eq!(entries[2].number, 2);
+        assert_eq!(format_number(Direction::In, 1), "КП-001");
+        assert_eq!(format_number(Direction::Out, 2), "КИ-002");
+        assert_eq!(book.next_number(kasa, Direction::In, "2026-01-02").unwrap(), 21);
+        assert_eq!(book.next_number(kasa, Direction::Out, "2026-01-02").unwrap(), 21);
         assert_eq!(book.kasas().unwrap()[0].balance, 0);
+    }
+
+    #[test]
+    fn ministry_kontos_use_the_full_official_name() {
+        let book = Book::empty().unwrap();
+        let kontos = book.kontos().unwrap();
+        assert_eq!(kontos.iter().filter(|konto| konto.class == "4").count(), 393);
+        assert_eq!(kontos.iter().filter(|konto| konto.class == "7").count(), 592);
+        let travel = kontos.iter().find(|konto| konto.code == "420120").unwrap();
+        assert_eq!(travel.name, "Патување во земјата - патни расходи");
+        book.conn
+            .execute(
+                "UPDATE konto SET name = 'скратено' WHERE code = '420120'",
+                [],
+            )
+            .unwrap();
+        let bytes = {
+            let mut book = book;
+            book.to_bytes().unwrap()
+        };
+        let book = Book::from_bytes(&bytes).unwrap();
+        let travel = book
+            .kontos()
+            .unwrap()
+            .into_iter()
+            .find(|konto| konto.code == "420120")
+            .unwrap();
+        assert_eq!(travel.name, "Патување во земјата - патни расходи");
+        assert_eq!(travel.class, "4");
     }
 }
