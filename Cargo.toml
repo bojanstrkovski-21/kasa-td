@@ -1,0 +1,15 @@
+[package]
+name = "blagajna"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+aes-gcm = "0.11.1"
+argon2 = "0.6.0"
+chrono = "0.4.46"
+eframe = "0.38.1"
+egui = "0.38.1"
+getrandom = "0.4.4"
+rfd = "0.18.0"
+rusqlite = { version = "0.44.0", features = ["bundled", "serialize"] }
+zeroize = "1.9.2"
