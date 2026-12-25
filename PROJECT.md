@@ -58,7 +58,8 @@ What the code does:
 - Kontos are the Ministry list in `data/konta_seed.csv`: 393 class-4 and 592 class-7 accounts, full official names. Opening a book inserts missing codes and rewrites a Ministry code to that name.
 - File bytes: `BLG1`, 16-byte salt, 12-byte nonce, AES-256-GCM ciphertext. Key is Argon2id, 19 MiB, 2 iterations, parallelism 1, 32-byte output. Save writes `*.tmp`, renames the old file to `*.bak`, then renames the temp into place.
 - Editing an entry keeps its number. A year or direction change that would collide with another number is rejected.
-- `cargo test`: 3 passed on 2026-12-24 (numbering series, Ministry names, wrong password). The user entered one inflow and one outflow without a crash.
+- The konto control is a dropdown. Click it, type a code or part of a name, and both class 4 and class 7 are in the same list. A chosen konto from either class saves on каса-прими and on каса-исплати. The database column `konto.class` remains. The `Konto` struct the window uses does not load it.
+- `cargo build` on 2026-12-25 finished with no warning. `cargo test`: 4 passed (numbering, Ministry names, either class on either direction, wrong password). Not committed. Not pushed.
 
 The old access violation in `New folder/greski.txt` came from eframe's default wgpu backend. The app now uses glow only.
 
@@ -73,6 +74,7 @@ The old access violation in `New folder/greski.txt` came from eframe's default w
 
 ## Recent Work
 
+- 2026-12-25 — End of session. One konto dropdown searches class 4 and class 7 by code or name. Either class saves on каса-прими and on каса-исплати. `Konto` no longer carries `class` in the window; the column stays in the database. `cargo build` is clean. `cargo test`: 4 passed. Work is uncommitted in `D:\My Backups\Bojan\bazamdb`. Do not push unless asked.
 - 2026-12-24 — `New folder/` stays in the repository until the user deletes it. Do not treat it as clutter.
 - 2026-12-24 — End of session. Glow renderer, Ministry kontos, каса-прими / каса-исплати, automatic `КП` / `КИ` numbers, treasury colors. Next build is one main book file. `cargo test`: 3 passed.
 - 2026-12-24 — Kontos now come from the Ministry list in `order-payments-2026`: 393 class-4 and 592 class-7 accounts, full official names. `cargo test`: 3 passed.
