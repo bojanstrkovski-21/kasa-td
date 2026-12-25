@@ -113,7 +113,6 @@ pub struct Konto {
     pub id: i64,
     pub code: String,
     pub name: String,
-    pub class: String,
 }
 
 pub struct KontoBalance {
@@ -333,7 +332,7 @@ impl Book {
     pub fn kontos(&self) -> Result<Vec<Konto>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, code, name, class FROM konto ORDER BY code")
+            .prepare("SELECT id, code, name FROM konto ORDER BY code")
             .map_err(err)?;
         let rows = stmt
             .query_map([], |row| {
@@ -341,7 +340,6 @@ impl Book {
                     id: row.get(0)?,
                     code: row.get(1)?,
                     name: row.get(2)?,
-                    class: row.get(3)?,
                 })
             })
             .map_err(err)?;
@@ -584,6 +582,34 @@ pub fn format_number(direction: Direction, number: i64) -> String {
 mod tests {
     use super::*;
 
+    fn count_class(book: &Book, class: &str) -> i64 {
+        book.conn
+            .query_row(
+                "SELECT COUNT(*) FROM konto WHERE class = ?1",
+                [class],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    fn class_of(book: &Book, code: &str) -> String {
+        book.conn
+            .query_row("SELECT class FROM konto WHERE code = ?1", [code], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+
+    fn first_id_in_class(book: &Book, class: &str) -> i64 {
+        book.conn
+            .query_row(
+                "SELECT id FROM konto WHERE class = ?1 ORDER BY code LIMIT 1",
+                [class],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
     #[test]
     fn grows_after_reload_and_numbers_series() {
         let book = Book::empty().unwrap();
@@ -630,10 +656,14 @@ mod tests {
     #[test]
     fn ministry_kontos_use_the_full_official_name() {
         let book = Book::empty().unwrap();
-        let kontos = book.kontos().unwrap();
-        assert_eq!(kontos.iter().filter(|konto| konto.class == "4").count(), 393);
-        assert_eq!(kontos.iter().filter(|konto| konto.class == "7").count(), 592);
-        let travel = kontos.iter().find(|konto| konto.code == "420120").unwrap();
+        assert_eq!(count_class(&book, "4"), 393);
+        assert_eq!(count_class(&book, "7"), 592);
+        let travel = book
+            .kontos()
+            .unwrap()
+            .into_iter()
+            .find(|konto| konto.code == "420120")
+            .unwrap();
         assert_eq!(travel.name, "Патување во земјата - патни расходи");
         book.conn
             .execute(
@@ -653,6 +683,47 @@ mod tests {
             .find(|konto| konto.code == "420120")
             .unwrap();
         assert_eq!(travel.name, "Патување во земјата - патни расходи");
-        assert_eq!(travel.class, "4");
+        assert_eq!(class_of(&book, "420120"), "4");
+    }
+
+    #[test]
+    fn either_class_saves_on_either_direction() {
+        let book = Book::empty().unwrap();
+        let account = book.insert_account("Трезор", "1", "Банка").unwrap();
+        let kasa = book.insert_kasa("Главна", account).unwrap();
+        let party = book.insert_party("Лице").unwrap();
+        let class4 = first_id_in_class(&book, "4");
+        let class7 = first_id_in_class(&book, "7");
+        for (direction, konto_id) in [
+            (Direction::In, class4),
+            (Direction::In, class7),
+            (Direction::Out, class4),
+            (Direction::Out, class7),
+        ] {
+            book.insert_entry(&NewEntry {
+                kasa_id: kasa,
+                direction,
+                date: "2026-03-01".into(),
+                party_id: party,
+                konto_id,
+                amount: 50,
+                note: String::new(),
+            })
+            .unwrap();
+        }
+        let entries = book.entries(kasa).unwrap();
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().any(|entry| {
+            entry.direction == Direction::In && entry.konto_id == class4
+        }));
+        assert!(entries.iter().any(|entry| {
+            entry.direction == Direction::In && entry.konto_id == class7
+        }));
+        assert!(entries.iter().any(|entry| {
+            entry.direction == Direction::Out && entry.konto_id == class4
+        }));
+        assert!(entries.iter().any(|entry| {
+            entry.direction == Direction::Out && entry.konto_id == class7
+        }));
     }
 }

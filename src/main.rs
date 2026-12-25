@@ -674,59 +674,110 @@ fn party_combo(ui: &mut egui::Ui, session: &mut Session) {
         });
 }
 
-fn konto_class_for(direction: Direction) -> &'static str {
-    match direction {
-        Direction::In => "7",
-        Direction::Out => "4",
-    }
-}
-
 fn konto_combo(ui: &mut egui::Ui, session: &mut Session) {
-    let class = konto_class_for(session.draft.direction).to_string();
-    if session.kontos.iter().any(|konto| {
-        Some(konto.id) == session.draft.konto_id && konto.class != class
-    }) {
-        session.draft.konto_id = None;
-    }
-    ui.add(
-        egui::TextEdit::singleline(&mut session.draft.konto_query)
-            .desired_width(320.0)
-            .hint_text("шифра или дел од називот"),
-    );
-    let query = session.draft.konto_query.trim().to_string();
     let selected = session
         .kontos
         .iter()
         .find(|konto| Some(konto.id) == session.draft.konto_id)
         .map(|konto| format!("{} {}", konto.code, konto.name));
-    if let Some(selected) = selected {
-        ui.label(selected);
-    }
-    if query.is_empty() {
-        return;
-    }
-    let matches: Vec<(i64, String)> = session
-        .kontos
-        .iter()
-        .filter(|konto| konto.class == class)
-        .filter(|konto| konto.code.contains(&query) || konto.name.contains(&query))
-        .take(30)
-        .map(|konto| (konto.id, format!("{} {}", konto.code, konto.name)))
-        .collect();
-    if matches.is_empty() {
-        ui.label("Нема такво конто во списокот.");
-        return;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("konto-matches")
-        .max_height(160.0)
-        .show(ui, |ui| {
-            for (id, label) in matches {
-                if ui.selectable_label(session.draft.konto_id == Some(id), label).clicked() {
-                    session.draft.konto_id = Some(id);
-                }
+    let button_text = selected
+        .as_deref()
+        .map(short_text)
+        .unwrap_or_else(|| "Одбери конто".to_string());
+    let response = ui.add(
+        egui::Button::new(
+            egui::RichText::new(button_text).color(if selected.is_some() { TEXT } else { MUTED }),
+        )
+        .fill(CARD)
+        .stroke(egui::Stroke::new(1.0, LINE))
+        .corner_radius(6.0)
+        .min_size(egui::vec2(420.0, 28.0)),
+    );
+    let popup_id = egui::Popup::default_response_id(&response);
+    let just_opened = response.clicked();
+    let mut query = std::mem::take(&mut session.draft.konto_query);
+    let mut picked = None;
+    egui::Popup::from_toggle_button_response(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(520.0)
+        .show(|ui| {
+            ui.set_min_width(500.0);
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut query)
+                    .hint_text("шифра или назив")
+                    .desired_width(ui.available_width()),
+            );
+            if just_opened {
+                edit.request_focus();
+            }
+            let needle = query.trim().to_lowercase();
+            if needle.is_empty() {
+                ui.label(
+                    egui::RichText::new("Пиши шифра (400, 420, 700…) или назив.")
+                        .small()
+                        .color(MUTED),
+                );
+                return;
+            }
+            let matched: Vec<(i64, String)> = session
+                .kontos
+                .iter()
+                .filter(|konto| konto_matches(&konto.code, &konto.name, &needle))
+                .map(|konto| (konto.id, format!("{} {}", konto.code, konto.name)))
+                .collect();
+            if matched.is_empty() {
+                ui.label("Нема такво конто.");
+                return;
+            }
+            if edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                picked = Some(matched[0].0);
+            }
+            let shown = matched.len().min(80);
+            egui::ScrollArea::vertical()
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    for (id, label) in matched.iter().take(shown) {
+                        if ui
+                            .selectable_label(session.draft.konto_id == Some(*id), label)
+                            .clicked()
+                        {
+                            picked = Some(*id);
+                        }
+                    }
+                });
+            if matched.len() > shown {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Уште {} — стесни го пребарувањето.",
+                        matched.len() - shown
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
             }
         });
+    if picked.is_some() {
+        query.clear();
+        egui::Popup::close_id(ui.ctx(), popup_id);
+    }
+    session.draft.konto_query = query;
+    if let Some(id) = picked {
+        session.draft.konto_id = Some(id);
+    }
+}
+
+fn konto_matches(code: &str, name: &str, needle: &str) -> bool {
+    code.to_lowercase().contains(needle) || name.to_lowercase().contains(needle)
+}
+
+fn short_text(text: &str) -> String {
+    let mut chars = text.chars();
+    let short: String = chars.by_ref().take(72).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
+    }
 }
 
 fn shown_number(session: &Session, kasa_id: i64) -> Option<String> {
@@ -984,13 +1035,6 @@ impl Session {
             self.draft.error = "Одбери или внеси конто.".into();
             return;
         };
-        let expected = konto_class_for(self.draft.direction);
-        if self.kontos.iter().any(|konto| {
-            konto.id == konto_id && !konto.class.is_empty() && konto.class != expected
-        }) {
-            self.draft.error = "Контото не одговара на каса-прими или каса-исплати.".into();
-            return;
-        }
         let new = NewEntry {
             kasa_id,
             direction: self.draft.direction,

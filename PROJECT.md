@@ -54,7 +54,7 @@ What the code does:
 
 - Start screen: new file or open file, then password. There is no remembered path.
 - Session: navy bar, gold line, white cash-register card, entry form, journal. Colors are the treasury set (page `243,246,250`, navy `20,52,92`, gold `226,172,52`, blue `32,92,152`).
-- Directions on screen are каса-прими and каса-исплати. каса-прими searches class 7 and numbers `КП-001` upward. каса-исплати searches class 4 and numbers `КИ-001` upward.
+- Directions on screen are каса-прими and каса-исплати. Numbers are `КП-001` and `КИ-001`. The konto dropdown searches class 4 and class 7 together, by code or name. Either class saves on either direction.
 - Kontos are the Ministry list in `data/konta_seed.csv`: 393 class-4 and 592 class-7 accounts, full official names. Opening a book inserts missing codes and rewrites a Ministry code to that name.
 - File bytes: `BLG1`, 16-byte salt, 12-byte nonce, AES-256-GCM ciphertext. Key is Argon2id, 19 MiB, 2 iterations, parallelism 1, 32-byte output. Save writes `*.tmp`, renames the old file to `*.bak`, then renames the temp into place.
 - Editing an entry keeps its number. A year or direction change that would collide with another number is rejected.
