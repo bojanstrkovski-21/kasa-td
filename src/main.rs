@@ -702,6 +702,25 @@ fn konto_combo(ui: &mut egui::Ui, session: &mut Session) {
         .width(520.0)
         .show(|ui| {
             ui.set_min_width(500.0);
+            let state_id = ui.scope_id().with("konto_nav");
+            let mut nav = if just_opened {
+                KontoNav::default()
+            } else {
+                ui.data(|data| data.get_temp(state_id).unwrap_or_default())
+            };
+            let mut down = 0usize;
+            let mut up = 0usize;
+            let mut accept = false;
+            if !just_opened {
+                ui.input_mut(|input| {
+                    down = input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+                    up = input.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+                    accept = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                    if nav.from_keys {
+                        accept = accept || input.consume_key(egui::Modifiers::NONE, egui::Key::Space);
+                    }
+                });
+            }
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut query)
                     .hint_text("шифра или назив")
@@ -711,50 +730,76 @@ fn konto_combo(ui: &mut egui::Ui, session: &mut Session) {
                 edit.request_focus();
             }
             let needle = query.trim().to_lowercase();
+            if nav.needle != needle {
+                nav.highlight = 0;
+                nav.needle = needle.clone();
+                nav.from_keys = false;
+            }
+            let matched: Vec<(i64, String)> = if needle.is_empty() {
+                Vec::new()
+            } else {
+                session
+                    .kontos
+                    .iter()
+                    .filter(|konto| konto_matches(&konto.code, &konto.name, &needle))
+                    .map(|konto| (konto.id, format!("{} {}", konto.code, konto.name)))
+                    .collect()
+            };
+            let shown = matched.len().min(80);
+            if shown == 0 {
+                nav.highlight = 0;
+            } else if nav.highlight >= shown {
+                nav.highlight = shown - 1;
+            }
+            if shown > 0 {
+                nav.highlight = (nav.highlight + down).min(shown - 1);
+                nav.highlight = nav.highlight.saturating_sub(up);
+                if down > 0 || up > 0 {
+                    nav.from_keys = true;
+                }
+                if accept {
+                    picked = Some(matched[nav.highlight].0);
+                }
+            }
+            let keyboard_moved = down > 0 || up > 0;
+            let pointer_moved = ui.input(|input| input.pointer.delta().length_sq() > 0.0);
             if needle.is_empty() {
                 ui.label(
                     egui::RichText::new("Пиши шифра (400, 420, 700…) или назив.")
                         .small()
                         .color(MUTED),
                 );
-                return;
-            }
-            let matched: Vec<(i64, String)> = session
-                .kontos
-                .iter()
-                .filter(|konto| konto_matches(&konto.code, &konto.name, &needle))
-                .map(|konto| (konto.id, format!("{} {}", konto.code, konto.name)))
-                .collect();
-            if matched.is_empty() {
+            } else if matched.is_empty() {
                 ui.label("Нема такво конто.");
-                return;
-            }
-            if edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                picked = Some(matched[0].0);
-            }
-            let shown = matched.len().min(80);
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    for (id, label) in matched.iter().take(shown) {
-                        if ui
-                            .selectable_label(session.draft.konto_id == Some(*id), label)
-                            .clicked()
-                        {
-                            picked = Some(*id);
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(280.0)
+                    .show(ui, |ui| {
+                        for (index, (id, label)) in matched.iter().take(shown).enumerate() {
+                            let row = ui.selectable_label(index == nav.highlight, label);
+                            if pointer_moved && row.hovered() {
+                                nav.highlight = index;
+                            }
+                            if row.clicked() {
+                                picked = Some(*id);
+                            }
+                            if keyboard_moved && index == nav.highlight {
+                                row.scroll_to_me(Some(egui::Align::Center));
+                            }
                         }
-                    }
-                });
-            if matched.len() > shown {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Уште {} — стесни го пребарувањето.",
-                        matched.len() - shown
-                    ))
-                    .small()
-                    .color(MUTED),
-                );
+                    });
+                if matched.len() > shown {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Уште {} — стесни го пребарувањето.",
+                            matched.len() - shown
+                        ))
+                        .small()
+                        .color(MUTED),
+                    );
+                }
             }
+            ui.data_mut(|data| data.insert_temp(state_id, nav));
         });
     if picked.is_some() {
         query.clear();
@@ -764,6 +809,13 @@ fn konto_combo(ui: &mut egui::Ui, session: &mut Session) {
     if let Some(id) = picked {
         session.draft.konto_id = Some(id);
     }
+}
+
+#[derive(Clone, Default)]
+struct KontoNav {
+    highlight: usize,
+    needle: String,
+    from_keys: bool,
 }
 
 fn konto_matches(code: &str, name: &str, needle: &str) -> bool {

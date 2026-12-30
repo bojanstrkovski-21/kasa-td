@@ -48,7 +48,7 @@ cargo test
 
 ## Current State
 
-`main` still matches `origin/main` at `5ba5f9a` („Update blagajna“). The session work is uncommitted.
+`main` matches `origin/main` at `7a72bb8` („Update blagajna“, 2026-12-25). Uncommitted work is the konto keyboard change in `src/main.rs` and the untracked `install-deps.ps1`. The design below is agreed and not built.
 
 What the code does:
 
@@ -58,22 +58,25 @@ What the code does:
 - Kontos are the Ministry list in `data/konta_seed.csv`: 393 class-4 and 592 class-7 accounts, full official names. Opening a book inserts missing codes and rewrites a Ministry code to that name.
 - File bytes: `BLG1`, 16-byte salt, 12-byte nonce, AES-256-GCM ciphertext. Key is Argon2id, 19 MiB, 2 iterations, parallelism 1, 32-byte output. Save writes `*.tmp`, renames the old file to `*.bak`, then renames the temp into place.
 - Editing an entry keeps its number. A year or direction change that would collide with another number is rejected.
-- The konto control is a dropdown. Click it, type a code or part of a name, and both class 4 and class 7 are in the same list. A chosen konto from either class saves on каса-прими and on каса-исплати. The database column `konto.class` remains. The `Konto` struct the window uses does not load it.
-- `cargo build` on 2026-12-25 finished with no warning. `cargo test`: 4 passed (numbering, Ministry names, either class on either direction, wrong password). Not committed. Not pushed.
+- The konto control is a dropdown. Click it, type a code or part of a name, and both class 4 and class 7 are in the same list. Up and Down move through the matches. Enter chooses the highlighted row. After an arrow key, Space chooses it too. Until then, Space stays in the search. A click still chooses. `cargo check` on 2026-12-30 finished with no warning. The running window was not exercised.
+- A chosen konto from either class saves on каса-прими and on каса-исплати. The database column `konto.class` remains. The `Konto` struct the window uses does not load it.
+- `cargo build` on 2026-12-25 finished with no warning. `cargo test`: 4 passed (numbering, Ministry names, either class on either direction, wrong password). That test run was not repeated after the keyboard change.
 
 The old access violation in `New folder/greski.txt` came from eframe's default wgpu backend. The app now uses glow only.
 
 ## Next Steps
 
 1. One main book file for every account and cash register. Opening the program should go to that file, not ask for a path each time. The first launch creates it. Later launches open it with the password.
-2. A ministry konto code or name changes only when the government list changes. A used konto is not deleted by hand. The program does not yet rename a code when the ministry replaces one code with another.
-3. Municipalities come later, for people. The user will add them.
-4. Print and reports come at the end.
-5. Calculator, then the NBRM rate list. The calculator is a small denar window: digits, plus, minus, clear, and a button that puts the result into „Износ“. The rate list downloads one day from the National Bank public list (`GetExchangeRate`, JSON) and stores it in the book. Foreign amount times the middle rate, divided by the nominal, rounded to whole denars, can fill „Износ“. No download on launch. The state-organ list (`GetExchangeRates`) is a separate choice, not the default.
-6. The GNU toolchain still needs `dlltool` and `gcc` on `PATH`. The rustup copy of `dlltool` cannot assemble import libraries by itself.
+2. Sidebar module Благајна lists касови извештаи. One извештај is one month, numbered 1 through 12. Каса-прими and каса-исплати keep separate counts from the first document of the year through December. The current form moves into an in-app panel. Each row has Печати, Измени, and Избриши. A non-empty извештај asks before delete, with Да / Не and a 15-second count that ends on Не.
+3. Подесувања: Клиенти (лице with ЕМБГ, компанија with ЕДБ and ЕМБС; ЕМБГ and ЕДБ share one 13-character field), институција, and a city plus postal-code picker from the original base. Street is typed. Only an admin edits the контен план, users, institution, logo, default сметка, type, and theme. A regular user can add, correct, and remove one document, and can print.
+4. Print and PDF, then an Excel sheet of the same form, after the paper models and the logo are in `reference/`. Logo slot on the извештај and the yearly summary is 42 mm by 16 mm. Prefer SVG or PNG, at least 1000 px on the long side.
+5. Type defaults: size 12, weight 400, line height 1.25, word spacing 0, letter spacing 0. Theme list defaults to arch-boki-dark. A change previews and asks Да / Не, 15 seconds, then Не.
+6. Calculator, then the NBRM rate list. The calculator is a small denar window: digits, plus, minus, clear, and a button that puts the result into „Износ“. The rate list downloads one day from the National Bank public list (`GetExchangeRate`, JSON) and stores it in the book. Foreign amount times the middle rate, divided by the nominal, rounded to whole denars, can fill „Износ“. No download on launch. The state-organ list (`GetExchangeRates`) is a separate choice, not the default.
+7. The source does not need the GNU toolchain. `rust-toolchain.toml` still pins it. MSVC plus Visual Studio Build Tools can compile bundled SQLite. Do not switch the pin until asked.
 
 ## Recent Work
 
+- 2026-12-30 — End of session. Pulled `D:\Raboti E\kasa-td` from `b984bf6` to `7a72bb8` and removed the clone at `E:\Raboti 2\Projects\kasa`. Konto search accepts Up, Down, Enter, and Space after an arrow key. `cargo check` is clean. The sidebar, monthly извештаи, Клиенти, logo, and themes are planned only. Do not push unless asked.
 - 2026-12-25 — End of session. One konto dropdown searches class 4 and class 7 by code or name. Either class saves on каса-прими and on каса-исплати. `Konto` no longer carries `class` in the window; the column stays in the database. `cargo build` is clean. `cargo test`: 4 passed. Work is uncommitted in `D:\My Backups\Bojan\bazamdb`. Do not push unless asked.
 - 2026-12-24 — `New folder/` stays in the repository until the user deletes it. Do not treat it as clutter.
 - 2026-12-24 — End of session. Glow renderer, Ministry kontos, каса-прими / каса-исплати, automatic `КП` / `КИ` numbers, treasury colors. Next build is one main book file. `cargo test`: 3 passed.
